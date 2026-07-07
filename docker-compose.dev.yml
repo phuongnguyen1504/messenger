@@ -1,0 +1,116 @@
+version: '3.8'
+
+services:
+  # MongoDB Database
+  mongodb:
+    image: mongo:6.0
+    container_name: messenger_mongodb_dev
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: messenger
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data_dev:/data/db
+      - ./docker/mongo/init.js:/docker-entrypoint-initdb.d/init.js:ro
+    networks:
+      - messenger_network_dev
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: messenger_redis_dev
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data_dev:/data
+    command: redis-server --appendonly yes
+    networks:
+      - messenger_network_dev
+
+  # MySQL Database
+  mysql:
+    image: mysql:8.0
+    container_name: messenger_mysql_dev
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword123
+      MYSQL_DATABASE: messenger
+      MYSQL_USER: messenger_user
+      MYSQL_PASSWORD: messenger_pass
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data_dev:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - messenger_network_dev
+
+  # Backend API Server (Development with hot reload)
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend.dev
+    container_name: messenger_backend_dev
+    restart: unless-stopped
+    env_file:
+      - server/.env
+    environment:
+      NODE_ENV: development
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./server:/app/server
+      - ./uploads:/app/uploads
+      - /app/node_modules
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      mysql:
+        condition: service_started
+    networks:
+      - messenger_network_dev
+    command: node server/index.js
+
+  # Frontend React App (Development with hot reload)
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend.dev
+    container_name: messenger_frontend_dev
+    restart: unless-stopped
+    env_file:
+      - client/.env
+    environment:
+      NODE_ENV: development
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./client:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - messenger_network_dev
+    command: npm start
+
+volumes:
+  mongodb_data_dev:
+    driver: local
+  redis_data_dev:
+    driver: local
+  mysql_data_dev:
+    driver: local
+
+networks:
+  messenger_network_dev:
+    driver: bridge 
